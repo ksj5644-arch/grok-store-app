@@ -37,8 +37,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f CheongOwner.xcodeproj/project.pbxproj
-          xcodebuild -project CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
+          test -f legacy/CheongOwner.xcodeproj/project.pbxproj
+          xcodebuild -project legacy/CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
       - name: Launch on iPhone Duo and record observed pose
         shell: bash
         run: |

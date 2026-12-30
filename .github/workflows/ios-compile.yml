@@ -23,12 +23,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -f CheongOwner.xcodeproj/project.pbxproj
+          test -f legacy/CheongOwner.xcodeproj/project.pbxproj
       - name: Compile for iOS Simulator without signing
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -version
-          xcodebuild -project CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project legacy/CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
           test -d build-output/Build/Products/Debug-iphonesimulator/CheongOwner.app
           echo 'Unsigned simulator compile succeeded.'

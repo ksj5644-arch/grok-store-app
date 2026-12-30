@@ -1,0 +1,236 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function claims() {
+      return request.auth.token;
+    }
+
+    function role() {
+      return claims().role;
+    }
+
+    function claimStores() {
+      return claims().stores;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function accountActive() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc().status == 'active'
+        && userDoc().role == role();
+    }
+
+    function isOwner() {
+      return accountActive() && role() == 'owner';
+    }
+
+    function isManager() {
+      return accountActive() && role() == 'manager';
+    }
+
+    function isStaff() {
+      return accountActive() && role() == 'staff';
+    }
+
+    function assigned(storeId) {
+      return isOwner() || ((isManager() || isStaff()) && storeId in claimStores() && storeId in userDoc().storeIds);
+    }
+
+    function managerOf(storeId) {
+      return isOwner() || (isManager() && assigned(storeId));
+    }
+
+    function staffOf(storeId) {
+      return isStaff() && assigned(storeId);
+    }
+
+    function unchanged(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    function softDeleteOnly() {
+      return request.resource.data.deleted == true
+        && resource.data.deleted == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt', 'deletedBy', 'version', 'updatedAt']);
+    }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner() || (isManager() && resource.data.role in ['staff', 'manager']));
+      allow list: if isOwner() || isManager();
+      allow create: if isOwner()
+        && request.resource.data.keys().hasAll(['role', 'status', 'storeIds', 'displayName'])
+        && request.resource.data.role in ['owner', 'manager', 'staff']
+        && request.resource.data.status in ['pending', 'active', 'suspended', 'removed'];
+      allow update: if isOwner()
+        && request.resource.data.role in ['owner', 'manager', 'staff']
+        && request.resource.data.status in ['pending', 'active', 'suspended', 'removed']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'storeIds', 'displayName', 'role', 'healthCertExpires', 'contractExpires', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /config/{docId} {
+      allow read: if accountActive();
+      allow write: if isOwner();
+    }
+
+    match /stores/{storeId} {
+      allow read: if assigned(storeId);
+      allow write: if isOwner();
+
+      match /notices/{noticeId} {
+        allow read: if assigned(storeId);
+        allow create, update: if managerOf(storeId)
+          && request.resource.data.storeId == storeId
+          && request.resource.data.deleted is bool;
+        allow delete: if false;
+      }
+
+      match /noticeReads/{readId} {
+        allow read: if assigned(storeId);
+        allow create: if assigned(storeId)
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.noticeId is string;
+        allow update, delete: if false;
+      }
+
+      match /checklists/{itemId} {
+        allow read: if assigned(storeId);
+        allow write: if managerOf(storeId);
+      }
+
+      match /checklistDone/{doneId} {
+        allow read: if assigned(storeId);
+        allow create, update: if assigned(storeId)
+          && request.resource.data.storeId == storeId
+          && request.resource.data.doneBy == request.auth.uid;
+        allow delete: if false;
+      }
+
+      match /tasks/{taskId} {
+        allow read: if assigned(storeId);
+        allow write: if managerOf(storeId);
+      }
+
+      match /shifts/{shiftId} {
+        allow read: if assigned(storeId);
+        allow write: if managerOf(storeId);
+      }
+
+      match /shiftSwaps/{swapId} {
+        allow read: if assigned(storeId);
+        allow create: if staffOf(storeId)
+          && request.resource.data.requesterUid == request.auth.uid
+          && request.resource.data.status == 'requested';
+        allow update: if assigned(storeId) && (
+          (staffOf(storeId) && resource.data.status == 'requested' && request.resource.data.status == 'accepted' && request.resource.data.accepterUid == request.auth.uid)
+          || (managerOf(storeId) && resource.data.status == 'accepted' && request.resource.data.status in ['approved', 'rejected'])
+        );
+        allow delete: if false;
+      }
+
+      match /inventory/{itemId} {
+        allow read: if assigned(storeId);
+        allow write: if managerOf(storeId);
+      }
+
+      match /orders/{orderId} {
+        allow read: if managerOf(storeId) || isOwner();
+        allow write: if managerOf(storeId);
+      }
+
+      match /receipts/{receiptId} {
+        allow read: if managerOf(storeId);
+        allow write: if managerOf(storeId);
+      }
+
+      match /ledger/{entryId} {
+        allow read: if isOwner();
+        allow create: if isOwner() && request.resource.data.storeId == storeId && request.resource.data.deleted == false;
+        allow update: if isOwner() && (softDeleteOnly() || (request.resource.data.deleted == false && unchanged('storeId')));
+        allow delete: if false;
+      }
+
+      match /ledgerAudit/{auditId} {
+        allow read: if isOwner();
+        allow create: if isOwner()
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.keys().hasAll(['actorUid', 'at', 'before', 'after', 'entryId']);
+        allow update, delete: if false;
+      }
+
+      match /settlements/{settlementId} {
+        allow read, write: if isOwner();
+      }
+
+      match /sales/{dayId} {
+        allow read: if isOwner() || managerOf(storeId);
+        allow write: if isOwner();
+      }
+
+      match /waste/{wasteId} {
+        allow read: if assigned(storeId);
+        allow create: if assigned(storeId) && request.resource.data.storeId == storeId;
+        allow update: if managerOf(storeId);
+        allow delete: if false;
+      }
+
+      match /hygiene/{logId} {
+        allow read: if assigned(storeId);
+        allow create: if assigned(storeId);
+        allow update: if managerOf(storeId);
+        allow delete: if false;
+      }
+
+      match /equipment/{itemId} {
+        allow read: if assigned(storeId);
+        allow write: if managerOf(storeId);
+      }
+
+      match /cashCounts/{countId} {
+        allow read: if managerOf(storeId) || (staffOf(storeId) && resource.data.countedBy == request.auth.uid);
+        allow create: if assigned(storeId) && request.resource.data.countedBy == request.auth.uid;
+        allow update: if managerOf(storeId);
+        allow delete: if false;
+      }
+
+      match /availability/{uid} {
+        allow read: if managerOf(storeId) || (staffOf(storeId) && request.auth.uid == uid);
+        allow write: if staffOf(storeId) && request.auth.uid == uid;
+      }
+    }
+
+    match /manuals/{manualId} {
+      allow read: if accountActive();
+      allow write: if isOwner();
+    }
+
+    match /training/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isOwner() || isManager());
+      allow write: if signedIn() && (request.auth.uid == uid || isOwner() || isManager());
+    }
+
+    match /pushTokens/{tokenId} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isOwner() || isManager());
+      allow create, update: if accountActive()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role == role();
+      allow delete: if signedIn() && (
+        resource.data.uid == request.auth.uid
+        || isOwner()
+        || isManager()
+      );
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -44,5 +44,26 @@ devices.json
 devices.tsv
 duo.tsv
 
+# Android
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.idea/
+*.iml
+.cxx/
+
+# Firebase emulator / node
+firebase/node_modules/
+firebase/firestore-debug.log
+firebase/ui-debug.log
+
+# Secrets and local Firebase files
+**/google-services.json
+**/GoogleService-Info.plist
+**/*.keystore
+**/*.jks
+.env
+.env.*
+
 # Source archive is not part of this working copy
 *.zip
