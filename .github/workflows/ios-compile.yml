@@ -1,0 +1,34 @@
+name: iOS unsigned compile check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: owner-ios-compile
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify project layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f CheongOwner.xcodeproj/project.pbxproj
+      - name: Compile for iOS Simulator without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
+          test -d build-output/Build/Products/Debug-iphonesimulator/CheongOwner.app
+          echo 'Unsigned simulator compile succeeded.'

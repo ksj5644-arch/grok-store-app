@@ -1,0 +1,60 @@
+name: iPhone and iPad simulator smoke check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owner-ios-compile
+  cancel-in-progress: false
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build verified source without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f CheongOwner.xcodeproj/project.pbxproj
+          xcodebuild -project CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
+      - name: Launch on narrow and wide simulators
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > devices.json
+          python3 - <<'PY' > devices.tsv
+          import json
+          d=json.load(open('devices.json'))
+          devices=[x for v in d['devices'].values() for x in v if x.get('isAvailable',False)]
+          for label,prefix in [('iphone','iPhone'),('ipad','iPad')]:
+              matches=[x for x in devices if x['name'].startswith(prefix)]
+              if not matches: raise SystemExit('No available '+label+' simulator')
+              item=matches[0]
+              print(label+'\t'+item['udid']+'\t'+item['name'])
+          PY
+          mkdir -p screenshots
+          app=build-output/Build/Products/Debug-iphonesimulator/CheongOwner.app
+          test -d "$app"
+          while IFS=$'\t' read -r label udid name; do
+            echo "Testing $name ($label)"
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl launch "$udid" kr.cheong.owner
+            sleep 3
+            xcrun simctl io "$udid" screenshot "screenshots/$label-login.png"
+            test -s "screenshots/$label-login.png"
+            sips -g pixelWidth -g pixelHeight "screenshots/$label-login.png"
+            xcrun simctl terminate "$udid" kr.cheong.owner
+            xcrun simctl shutdown "$udid"
+          done < devices.tsv
+      - name: Save unauthenticated login screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-login-layout
+          path: screenshots/*.png
+          retention-days: 3
+          if-no-files-found: error

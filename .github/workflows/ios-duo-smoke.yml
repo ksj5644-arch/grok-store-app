@@ -1,0 +1,67 @@
+name: iPhone Duo simulator smoke check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owner-ios-compile
+  cancel-in-progress: false
+jobs:
+  duo:
+    runs-on: xcode-27
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Confirm available Duo simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun simctl list devices available -j > devices.json
+          python3 - <<'PY' > duo.tsv
+          import json
+          d=json.load(open('devices.json'))
+          for runtime, devices in sorted(d['devices'].items(), reverse=True):
+              matches=[x for x in devices if x.get('isAvailable',False) and x['name']=='iPhone Duo']
+              if matches:
+                  print(matches[0]['udid']+'\t'+runtime)
+                  break
+          else:
+              raise SystemExit('No available iPhone Duo simulator')
+          PY
+          cat duo.tsv
+          xcrun simctl help
+      - name: Build verified source without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f CheongOwner.xcodeproj/project.pbxproj
+          xcodebuild -project CheongOwner.xcodeproj -scheme CheongOwner -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-output CODE_SIGNING_ALLOWED=NO build
+      - name: Launch on iPhone Duo and record observed pose
+        shell: bash
+        run: |
+          set -euo pipefail
+          IFS=$'\t' read -r udid runtime < duo.tsv
+          echo "Testing iPhone Duo, runtime $runtime"
+          mkdir -p screenshots
+          app=build-output/Build/Products/Debug-iphonesimulator/CheongOwner.app
+          test -d "$app"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" kr.cheong.owner
+          sleep 3
+          xcrun simctl io "$udid" screenshot screenshots/duo-login.png
+          test -s screenshots/duo-login.png
+          sips -g pixelWidth -g pixelHeight screenshots/duo-login.png
+          xcrun simctl terminate "$udid" kr.cheong.owner
+          xcrun simctl shutdown "$udid"
+      - name: Save unauthenticated login screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-duo-login-layout
+          path: screenshots/*.png
+          retention-days: 3
+          if-no-files-found: error
